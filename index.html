@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📱</text></svg>">
-    <title>iPlayStore</title>
+    <title>iPlayStore.4.0</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700;800;900&family=Rajdhani:wght@300;400;500;600;700&family=Exo+2:wght@300;400;500;600;700&display=swap');
 
@@ -1226,6 +1226,30 @@
             box-shadow: var(--glow-accent);
         }
 
+        /* Controles de ordem: utilizáveis com toque, mouse e teclado. */
+        .ordem-ajuda {
+            color: var(--text-secondary);
+            font-size: 12px;
+            line-height: 1.5;
+            margin: 0 0 14px;
+        }
+        .ordem-acoes { display: flex; gap: 5px; flex-shrink: 0; }
+        .btn-ordem {
+            width: 40px; height: 40px; padding: 0;
+            display: inline-flex; align-items: center; justify-content: center;
+            border: 1px solid rgba(0, 240, 255, .3); border-radius: 10px;
+            background: rgba(0, 240, 255, .12); color: var(--primary);
+            font-size: 20px; cursor: pointer;
+        }
+        .btn-ordem:hover:not(:disabled) { background: rgba(0, 240, 255, .3); }
+        .btn-ordem:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+        .btn-ordem:disabled { opacity: .35; cursor: not-allowed; }
+        @media (max-width: 480px) {
+            .panel-app-item { flex-wrap: wrap; gap: 8px; }
+            .panel-app-info { flex: 1 1 calc(100% - 60px); }
+            .ordem-acoes { margin-left: auto; }
+        }
+
         /* ===== TOAST NOTIFICATION ===== */
         .toast {
             position: fixed;
@@ -1516,7 +1540,7 @@
     <script type="module">
         // Import Firebase SDKs
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, doc, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         
         // Firebase configuration
@@ -1542,6 +1566,7 @@
         window.getDocs = getDocs;
         window.addDoc = addDoc;
         window.updateDoc = updateDoc;
+        window.writeBatch = writeBatch;
         window.deleteDoc = deleteDoc;
         window.doc = doc;
         window.onSnapshot = onSnapshot;
@@ -1711,6 +1736,7 @@
 
                 <!-- LIST -->
                 <div class="panel-app-list" id="formList">
+                    <p class="ordem-ajuda">Use as setas para mudar a posição dos aplicativos. A ordem é salva automaticamente e aparece para todos.</p>
                     <div id="panelAppList"></div>
                 </div>
             </div>
@@ -1757,6 +1783,7 @@
         let currentPhotoData = null;
         let unsubscribeSnapshot = null;
         let isAuthenticated = false;
+        let salvandoOrdem = false;
 
         // ===== MATRIX RAIN BACKGROUND =====
         const canvas = document.getElementById('matrixCanvas');
@@ -1935,8 +1962,20 @@
                             description: data.description || "",
                             url: data.url || "",
                             photo: data.photo || "",
-                            createdAt: data.createdAt || new Date().toISOString()
+                            createdAt: data.createdAt || new Date().toISOString(),
+                            ordemPersonalizada: typeof data.ordemPersonalizada === "number" && Number.isFinite(data.ordemPersonalizada) ? data.ordemPersonalizada : null
                         });
+                    });
+                    // Sem ordem personalizada: mantém a ordem original (mais recentes primeiro).
+                    // Novos aplicativos aparecem primeiro até a próxima organização.
+                    apps.sort((a, b) => {
+                        const aTemOrdem = a.ordemPersonalizada !== null;
+                        const bTemOrdem = b.ordemPersonalizada !== null;
+                        if (aTemOrdem !== bTemOrdem) return aTemOrdem ? 1 : -1;
+                        if (aTemOrdem && a.ordemPersonalizada !== b.ordemPersonalizada) {
+                            return a.ordemPersonalizada - b.ordemPersonalizada;
+                        }
+                        return String(b.createdAt).localeCompare(String(a.createdAt)) || a.id.localeCompare(b.id);
                     });
                     const searchVal = document.getElementById('searchInput').value;
                     renderApps(searchVal);
@@ -2261,7 +2300,7 @@
                 return;
             }
 
-            container.innerHTML = apps.map(app => `
+            container.innerHTML = apps.map((app, index) => `
                 <div class="panel-app-item">
                     <div class="panel-app-icon">
                         ${app.photo
@@ -2273,12 +2312,47 @@
                         <div class="panel-app-name">${escapeHtml(app.name)}</div>
                         <div class="panel-app-url">${app.url ? app.url.substring(0, 40) : 'Sem URL'}</div>
                     </div>
+                    <div class="ordem-acoes" aria-label="Organizar ${escapeHtml(app.name)}">
+                        <button type="button" class="btn-ordem" onclick="moverApp('${app.id}', -1)" title="Mover para cima" aria-label="Mover ${escapeHtml(app.name)} para cima" ${index === 0 || salvandoOrdem ? 'disabled' : ''}>↑</button>
+                        <button type="button" class="btn-ordem" onclick="moverApp('${app.id}', 1)" title="Mover para baixo" aria-label="Mover ${escapeHtml(app.name)} para baixo" ${index === apps.length - 1 || salvandoOrdem ? 'disabled' : ''}>↓</button>
+                    </div>
                     <div class="panel-app-actions">
                         <button class="btn-edit" onclick="editApp('${app.id}')" title="Editar">✏️</button>
                         <button class="btn-delete" onclick="deleteApp('${app.id}')" title="Excluir">🗑️</button>
                     </div>
                 </div>
             `).join('');
+        }
+
+        // Salva a lista inteira em uma única operação atômica do Firestore.
+        // Os demais dados de cada aplicativo continuam intactos.
+        async function moverApp(id, direcao) {
+            if (!isAuthenticated || salvandoOrdem) return;
+            const origem = apps.findIndex(app => app.id === id);
+            const destino = origem + direcao;
+            if (origem < 0 || destino < 0 || destino >= apps.length) return;
+            if (apps.length > 500) {
+                showToast('Não foi possível organizar: o limite é de 500 aplicativos por operação.', true);
+                return;
+            }
+            salvandoOrdem = true;
+            renderPanelList();
+            const novaOrdem = apps.slice();
+            [novaOrdem[origem], novaOrdem[destino]] = [novaOrdem[destino], novaOrdem[origem]];
+            try {
+                const lote = window.writeBatch(window.db);
+                novaOrdem.forEach((app, posicao) => {
+                    lote.update(window.doc(window.db, 'apps', app.id), { ordemPersonalizada: posicao });
+                });
+                await lote.commit();
+                showToast('✅ Ordem salva com sucesso!');
+            } catch (error) {
+                console.error('Erro ao salvar a ordem:', error);
+                showToast('Erro ao salvar a ordem: ' + error.message, true);
+            } finally {
+                salvandoOrdem = false;
+                if (document.getElementById('formList').classList.contains('active')) renderPanelList();
+            }
         }
 
         // ===== TOAST =====
